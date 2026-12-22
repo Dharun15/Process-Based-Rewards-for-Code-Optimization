@@ -23,6 +23,7 @@ class PrintConfig:
     reward_and_speedup : bool = False
     sol_save_path: str = ""
     metrics_save_path: str = ""
+    coverage_log_path: str = "" # one JSON line per attempt, including its AVX share
 
 @dataclass
 class ModelConfig:

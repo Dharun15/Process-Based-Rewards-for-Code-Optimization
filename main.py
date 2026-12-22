@@ -4,6 +4,7 @@ from src.dataloader import SimdBenchDataset, SimdBenchDataLoader
 # from src.engine import UnifiedPolicyEngine
 from src.trainer import MultiTurnRLTrainer
 from src.init_util import check_google_benchmark
+from src.verification.exclusions import use_for_rl
 
 
 if __name__ == "__main__":
@@ -68,7 +69,7 @@ if __name__ == "__main__":
     )
 
     # D. Data
-    dataset = SimdBenchDataset('data/processed/simd-all-fixed-avx.jsonl')
+    dataset = SimdBenchDataset('data/processed/simd-all-fixed-avx.jsonl', keep=use_for_rl)
     dataloader = SimdBenchDataLoader(dataset)
 
     # E. Run

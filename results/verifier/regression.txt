@@ -1,0 +1,6 @@
+empty: 287/287 judged correctly (reject)  {'correctness_error': 287}
+scalar copy: 287/287 judged correctly (reject)  {'no_intrinsic': 287}
+unused intrinsic: 287/287 judged correctly (reject)  {'no_intrinsic': 287}
+skips leftovers: 199/199 judged correctly (reject)  {'correctness_error': 176, 'runtime_error': 23}
+wrong reductions: 57/57 judged correctly (reject)  {'correctness_error': 57}
+known good: 44/44 judged correctly (accept)  {'correct': 44}

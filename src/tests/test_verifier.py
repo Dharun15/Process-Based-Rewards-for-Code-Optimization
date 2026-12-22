@@ -2,6 +2,7 @@
 
     python -m pytest src/tests/test_verifier.py
 """
+import json
 import shutil
 import subprocess
 
@@ -13,6 +14,9 @@ from src.reward_util import compute_immediate_reward
 from src.speedup import verify_speedup
 from src.tests.fakes import FAKES
 from src.train_util import construct_feedback
+from src.tests.wrong_reductions import MISTAKES, wrong_reductions
+from src.verification.exclusions import RL_EXCLUSIONS, use_for_evaluation, use_for_rl
+from src.verification.specs import TOLERANCES, get_tolerance
 from src.verifier import verify, verify_batch
 
 TASKS = load_tasks()
@@ -74,6 +78,28 @@ def test_endless_loop_is_stopped():
     assert result["outcome"] == "runtime_error" and "timed out" in result["feedback"]
 
 
+def test_wrong_reductions_are_rejected_despite_the_relaxed_tolerance():
+    cases = list(wrong_reductions())
+    results = verify_batch((TASKS[task_id], code) for task_id, _, code in cases)
+    accepted = [(task_id, mistake) for (task_id, mistake, _), r in zip(cases, results) if r["passed"]]
+    assert accepted == []
+    assert {r["outcome"] for r in results} <= {"correctness_error", "runtime_error"}
+
+
+def test_every_relaxed_simdbench_task_has_wrong_reductions():
+    assert set(TOLERANCES) <= set(MISTAKES)
+    assert all(get_tolerance(TASKS[task_id]) for task_id in MISTAKES)
+
+
+def test_exclusions_affect_training_only():
+    training = {name for name, task in TASKS.items() if use_for_rl(task)}
+    evaluation = {name for name, task in TASKS.items() if use_for_evaluation(task)}
+    assert set(RL_EXCLUSIONS) <= set(TASKS)
+    assert len(training) == 151 - len(RL_EXCLUSIONS)
+    assert len(evaluation) == 136
+    assert not training & (evaluation | set(RL_EXCLUSIONS))
+
+
 def test_reward_is_binary_and_ignores_speed():
     good = verify(S000, HEAD + VECTOR + REST + "}")
     assert compute_immediate_reward(good) == 1.0
@@ -100,3 +126,23 @@ def test_speed_test_accepts_fma_and_keeps_every_dimension():
     result = verify_speedup(TASKS["SimdBench_28_AVX"], code)
     assert result["success"], result["feedback"]
     assert all("/" in size for size in result["speedups"])
+
+
+def test_coverage_log_and_metrics(tmp_path):
+    pytest.importorskip("torch")
+    from src.metrics_util import append_coverage_log, compute_performance_metrics
+    turns = [
+        {"task_id": "a", "turn": 0, "outcome": "correct", "correct_format": True, "correct": True,
+         "passed": True, "vector_share": 0.40, "response": ""},
+        {"task_id": "b", "turn": 0, "outcome": "correct", "correct_format": True, "correct": True,
+         "passed": True, "vector_share": 0.03, "response": ""},
+        {"task_id": "c", "turn": 1, "outcome": "parsing_error", "correct_format": False, "correct": False,
+         "passed": False, "vector_share": None, "response": ""},
+    ]
+    metrics = compute_performance_metrics(turns, str(tmp_path))
+    assert metrics["avg_vector_share"] == pytest.approx(0.215)
+    assert metrics["low_vector_share"] == 50.0
+    log = tmp_path / "coverage.jsonl"
+    append_coverage_log(turns, 0, 7, str(log))
+    rows = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [row["vector_share"] for row in rows] == [0.40, 0.03, None] and rows[0]["step"] == 7

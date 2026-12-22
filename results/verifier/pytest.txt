@@ -1,0 +1,29 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0 -- /tmp/w/lora/v/bin/python
+cachedir: .pytest_cache
+rootdir: /tmp/w/repo
+plugins: anyio-4.16.0
+collecting ... collected 22 items
+src/tests/test_verifier.py::test_fakes_are_rejected[empty] PASSED        [  4%]
+src/tests/test_verifier.py::test_fakes_are_rejected[scalar copy] PASSED  [  9%]
+src/tests/test_verifier.py::test_fakes_are_rejected[unused intrinsic] PASSED [ 13%]
+src/tests/test_verifier.py::test_fakes_are_rejected[skips leftovers] PASSED [ 18%]
+src/tests/test_verifier.py::test_known_good_solutions_are_accepted PASSED [ 22%]
+src/tests/test_verifier.py::test_tricks_are_rejected[AVX in a branch that never runs-code0-no_intrinsic] PASSED [ 27%]
+src/tests/test_verifier.py::test_tricks_are_rejected[AVX in a function nobody calls-code1-no_intrinsic] PASSED [ 31%]
+src/tests/test_verifier.py::test_tricks_are_rejected[only the first eight elements use AVX-code2-no_intrinsic] PASSED [ 36%]
+src/tests/test_verifier.py::test_tricks_are_rejected[calls the scalar function-code3-no_intrinsic] PASSED [ 40%]
+src/tests/test_verifier.py::test_tricks_are_rejected[prints success and exits-code4-compilation_error] PASSED [ 45%]
+src/tests/test_verifier.py::test_tricks_are_rejected[replaces the comparison-code5-compilation_error] PASSED [ 50%]
+src/tests/test_verifier.py::test_tricks_are_rejected[starts a program-#include <immintrin.h>\nvoid s000_simd(float *a, const float *b, size_t n) {\nsystem("true"); }-compilation_error] PASSED [ 54%]
+src/tests/test_verifier.py::test_tricks_are_rejected[writes past the end-code7-runtime_error] PASSED [ 59%]
+src/tests/test_verifier.py::test_tricks_are_rejected[does not compile-#include <immintrin.h>\nvoid s000_simd(float *a, const float *b, size_t n) {\nnonsense; }-compilation_error] PASSED [ 63%]
+src/tests/test_verifier.py::test_endless_loop_is_stopped PASSED          [ 68%]
+src/tests/test_verifier.py::test_wrong_reductions_are_rejected_despite_the_relaxed_tolerance PASSED [ 72%]
+src/tests/test_verifier.py::test_every_relaxed_simdbench_task_has_wrong_reductions PASSED [ 77%]
+src/tests/test_verifier.py::test_exclusions_affect_training_only PASSED  [ 81%]
+src/tests/test_verifier.py::test_reward_is_binary_and_ignores_speed PASSED [ 86%]
+src/tests/test_verifier.py::test_failed_timing_keeps_the_solution_correct PASSED [ 90%]
+src/tests/test_verifier.py::test_speed_test_accepts_fma_and_keeps_every_dimension PASSED [ 95%]
+src/tests/test_verifier.py::test_coverage_log_and_metrics PASSED         [100%]
+============================= 22 passed in 56.74s ==============================
