@@ -35,50 +35,31 @@ def compute_reward_distribution(trajectories) -> tuple[float, float]:
 
 def compute_performance_metrics(trajectories, save_path:str="") -> dict:
     total = len(trajectories)
-    correct_format = 0
-    correct = 0
-    speedup = 0
     for trajectory in trajectories:
-        immediate_reward = trajectory['immediate_reward']
-        if immediate_reward > -0.1:
-            correct_format += 1
-        if immediate_reward > 0.3:
-            correct += 1
-        if immediate_reward > 1.5:
+        if trajectory['passed']:
             save_solution(trajectory, save_path)
-            speedup += 1
 
-    perf_metrics = {
-        'correct_format': correct_format / total * 100,
-        'correct': correct / total * 100,
-        'speedup': speedup / total * 100
+    return {
+        key: sum(t[key] for t in trajectories) / total * 100
+        for key in ('correct_format', 'correct', 'passed')
     }
-
-    return perf_metrics
 
 
 def save_solution(trajectory, save_path) -> None:
     alphabet = string.ascii_letters + string.digits
     uuid = ''.join(secrets.choice(alphabet) for _ in range(8))   # 8-char
-    imm_reward = trajectory['immediate_reward']
-    speedup = imm_reward - 0.3
-    reward_str = '_'.join(str(round(speedup, 4)).split('.'))
-    task_id = trajectory['task_id']
-    file_name= f"{task_id}-{reward_str}-{uuid}.txt"
-    file_path = os.path.join(save_path, file_name)
+    file_name = f"{trajectory['task_id']}-{uuid}.txt"
     print(f'Saving... {file_name}')
-    with open(file_path, 'w') as f:
-        f.write(f"speedup: {speedup:.4f}\n")
-        f.write("response:\n")
+    with open(os.path.join(save_path, file_name), 'w') as f:
         f.write(trajectory['response'])
 
 def write_metrics_csv(
     epoch: int, step: int,
     avg_reward: float, std_reward: float,
-    per_format: float, per_correct: float, per_speedup: float,
+    per_format: float, per_correct: float, per_passed: float,
     loss: float, kl: float, clip: float,
     csv_path:str
 ) -> None:
     with open(csv_path, 'a') as f:
-        row = f"{epoch}, {step}, {avg_reward}, {std_reward}, {per_format}, {per_correct}, {per_speedup}, {loss}, {kl}, {clip}\n"
+        row = f"{epoch}, {step}, {avg_reward}, {std_reward}, {per_format}, {per_correct}, {per_passed}, {loss}, {kl}, {clip}\n"
         f.write(row)
