@@ -78,6 +78,7 @@ FEEDBACK_MESSAGES = {
     'runtime_error': "Your previous answer compiled successfully but had runtime errors.",
     'correctness_error': "Your previous answer was functionally incorrect and did not produce the expected results.",
     'no_intrinsic': "Your previous answer compiled but does not use {intrinsic} intrinsics. You must use SIMD intrinsics for this task.",
+    'correct': "Your previous answer was functionally correct and uses SIMD. Try to make it faster.",
     'correct_slow': "Your previous answer was functionally correct but can be made faster. Here is the speedup you achieved relative to the baseline: {speedup:.2f}x",
     'correct_fast': "Your previous answer achieved {speedup:.2f}x speedup. Try to optimize further.",
 }

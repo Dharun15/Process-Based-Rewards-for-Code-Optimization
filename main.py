@@ -68,7 +68,7 @@ if __name__ == "__main__":
     )
 
     # D. Data
-    dataset = SimdBenchDataset('data/processed/simd-all-avx.jsonl')
+    dataset = SimdBenchDataset('data/processed/simd-all-fixed-avx.jsonl')
     dataloader = SimdBenchDataLoader(dataset)
 
     # E. Run

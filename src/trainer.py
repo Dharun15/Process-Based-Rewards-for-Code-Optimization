@@ -2,7 +2,7 @@
 # multi-turn RL GSPO trainer
 import torch
 from src.engine import UnifiedPolicyEngine
-from src.verifier import verify
+from src.verifier import verify_batch
 from src.config import TrainerConfig
 from src.reward_util import compute_immediate_reward, compute_advantages
 from src.rl_util import compute_policy_loss_gspo
@@ -43,7 +43,7 @@ class MultiTurnRLTrainer():
         if self.print_config.metrics_save_path != "":
             with open(self.print_config.metrics_save_path, "w") as f:
                 f.write(
-                    "epoch, step, avg_rwd, std_rwd, per_format, per_corr, per_speed, off_loss, off_KL, off_clip\n"
+                    "epoch, step, avg_rwd, std_rwd, per_format, per_corr, per_pass, off_loss, off_KL, off_clip\n"
                 )
 
 
@@ -77,7 +77,7 @@ class MultiTurnRLTrainer():
                 print(f"Reward AVG: {reward_avg:.6f}\t\tReward STD: {reward_std:.6f}")
                 print(f"Correct Format%: {perf_metrics['correct_format']:.4f}")
                 print(f"Correct%: {perf_metrics['correct']:.4f}")
-                print(f"YesSpeedup%: {perf_metrics['speedup']:.4f}")
+                print(f"Correct with SIMD%: {perf_metrics['passed']:.4f}")
 
                 write_metrics_csv(
                     epoch=epoch,
@@ -86,7 +86,7 @@ class MultiTurnRLTrainer():
                     std_reward=reward_std,
                     per_format=perf_metrics['correct_format'],
                     per_correct=perf_metrics['correct'],
-                    per_speedup=perf_metrics['speedup'],
+                    per_passed=perf_metrics['passed'],
                     loss=off_policy_loss,
                     kl=off_policy_metrics['actor/ppo_kl'],
                     clip=off_policy_metrics['actor/pg_clipfrac'],
@@ -206,23 +206,27 @@ class MultiTurnRLTrainer():
 
 
     def evaluate(self, envs, prompts, responses, turn):
-        for i, (env, response) in enumerate(zip(envs, responses)):
-            """
-            eval should contain 'outcome' and 'feedback'
-            """
-            entrypoint_simd = env['context_buffer']['task']['entrypoint_simd']
-            # parse model response
-            eval = parse_response(response, entrypoint_simd, self.use_cot)
-            sol_simd = eval['simd_solution']
-            cot = eval['cot']
+        """
+        eval should contain 'outcome' and 'feedback'
+        """
+        evals = [
+            parse_response(response, env['context_buffer']['task']['entrypoint_simd'], self.use_cot)
+            for env, response in zip(envs, responses)
+        ]
+        parsed = [(e['simd_solution'], e['cot']) for e in evals]
 
-            # only perform verification if format is correct
-            if eval['correct_format'] and eval['parse_solution']:
-                eval = verify(
-                    env['context_buffer']['task'],
-                    sol_simd
-                )
-            eval['task_id'] = entrypoint_simd = env['context_buffer']['task']['task_id']
+        # only verify solutions whose format is correct, all in parallel
+        valid = [i for i, e in enumerate(evals) if e['correct_format'] and e['parse_solution']]
+        verified = verify_batch(
+            (envs[i]['context_buffer']['task'], parsed[i][0]) for i in valid
+        )
+        for i, verif in zip(valid, verified):
+            evals[i] = verif
+
+        for i, (env, response) in enumerate(zip(envs, responses)):
+            eval = evals[i]
+            sol_simd, cot = parsed[i]
+            eval['task_id'] = env['context_buffer']['task']['task_id']
             # immediate reward
             reward = compute_immediate_reward(eval, self.print_config.reward_and_speedup)
 
@@ -238,7 +242,10 @@ class MultiTurnRLTrainer():
                 "turn": turn,
                 "prompt": prompts[i],
                 "response": response,
-                "reward": float(reward)
+                "reward": float(reward),
+                "correct_format": bool(eval['correct_format']),
+                "correct": bool(eval.get('correct')),
+                "passed": bool(eval.get('passed'))
             })
         return envs
 

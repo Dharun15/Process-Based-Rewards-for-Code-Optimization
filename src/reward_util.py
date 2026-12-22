@@ -3,37 +3,12 @@ import numpy as np
 
 def compute_immediate_reward(eval: dict, print_rewards=False) -> float:
     """
-    Computes immediate reward
-    0.3*correctness + 1*speedup
+    1 if the solution is correct and really uses SIMD, otherwise 0.
+    Speed is measured separately, because timing is noisy.
     """
-    avg_speedup = 0
-    if not eval['correct_format']:
-        reward = -0.1
-    else:
-        reward = 0.0
-        if eval['correct']:
-            try:
-                reward += 0.3
-                reward += eval['avg_speedup']
-                avg_speedup = eval['avg_speedup']
-                reward = min(reward, 10)
-            except Exception as e:
-                print('PINEAPPLE')
-                print(eval['task_id'])
-                print(eval)
-                print(e)
-                raise NotImplementedError
+    reward = 1.0 if eval.get('passed') else 0.0
     if print_rewards:
-        print(f"{eval['task_id']}\t{reward}\tavg_speedup: {avg_speedup}")
-    if reward == 0.3:
-        print(eval)
-
-    if eval.get('correctness_compile'):
-        if eval['correctness_compile']:
-            print('PINEAPPLE')
-            print(eval['task_id'])
-            print(eval)
-            print('Strange behavior!!!')
+        print(f"{eval['task_id']}\t{reward}\t{eval['outcome']}")
     return reward
 
 

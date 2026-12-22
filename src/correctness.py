@@ -1,157 +1,147 @@
 # /src/correctness.py
+"""Decide whether a candidate is a correct solution that really uses AVX."""
+import atexit
+import re
+import secrets
+import shutil
 import subprocess
 import tempfile
-import re
+import threading
+from functools import lru_cache
 from pathlib import Path
+
 from src.train_util import parse_error_json
+from src.verification import coverage
+from src.verification.harness import build_program
+from src.verification.sandbox import run_limited
 
-TEMPLATE = """
-// Scalar solution
-{SCALAR_SOLUTION}
+HEADER = Path(__file__).parent / "utils.hpp"
 
-// SIMD solution
-{SIMD_SOLUTION}
+# Smallest share of executed instructions that must be 256-bit. Scalar code measures
+# exactly 0. The lowest correct hand-written solution so far measures 6% (a sum
+# over at most ten elements). A tiny vector prefix measures well under 1%.
+MIN_VECTOR_SHARE = 0.02
 
-// Test harness
-{TEST_HARNESS}
-"""
+# A solution is only a function. Nothing here is needed to write one, and each
+# could be used to reach the test itself.
+_FORBIDDEN = re.compile(
+    r"\b(?:_?_?asm_?_?|system|popen|exec[lv]\w*|fork|_?exit|_Exit|quick_exit|abort|syscall|"
+    r"mmap|mprotect|signal|sigaction|atexit|constructor|destructor|correctness_check|humaneval_check|main|"
+    r"vh|vh_\w+)\b"
+    r"|#\s*(?:undef|pragma\s+GCC\s+(?:poison|push_options|optimize|target))"
+    r"|#\s*include(?!\s*<(?:immintrin\.h|x86intrin\.h|[a-z]mmintrin\.h|avxintrin\.h|avx2intrin\.h|"
+    r"[a-z_]+(?:\.h)?)>)"
+)
 
-def verify_simd_correctness(
-    task_data: dict,
-    simd_solution: str,
-    timeout: int = 30,
-    iterations: int = 100
-) -> dict:
+
+_header_lock = threading.Lock()
+
+
+@lru_cache(maxsize=None)
+def _build_header(flags: tuple) -> str:
+    folder = tempfile.mkdtemp(prefix="simd_header_")
+    atexit.register(shutil.rmtree, folder, ignore_errors=True)
+    header = shutil.copy(HEADER, folder)
+    subprocess.run(["g++", *flags, "-x", "c++-header", header, "-o", header + ".gch"],
+                   check=True, capture_output=True, timeout=120)
+    return header
+
+
+def precompiled_header(*flags) -> str:
+    """utils.hpp compiled once per set of flags. It is most of the compile time."""
+    with _header_lock:
+        return _build_header(flags)
+
+
+def strip_comments(code: str) -> str:
+    return re.sub(r"//[^\n]*|/\*.*?\*/", " ", code, flags=re.S)
+
+
+def forbidden_code(task_data: dict, simd_solution: str):
+    """Return a message if the solution tries something other than solving the task."""
+    code = strip_comments(simd_solution)
+    found = _FORBIDDEN.search(code)
+    if found:
+        return f"`{found[0].strip()}` is not allowed. Write only the requested function."
+    names = {"allclose", "Random", "printf", "ITERATIONS", task_data["entrypoint_simd"],
+             task_data["entrypoint_scalar"]}
+    for name in re.findall(r"#\s*define\s+(\w+)", code):
+        if name in names or name in ("size_t", "float", "int", "if", "for", "return", "false", "true"):
+            return f"Redefining `{name}` is not allowed."
+    return None
+
+
+def _result(outcome=None, feedback=None, compiles=False, correct=False, **extra) -> dict:
+    return {"compiles": compiles, "correct": correct, "outcome": outcome, "feedback": feedback, **extra}
+
+
+def verify_simd_correctness(task_data: dict, simd_solution: str, timeout: int = 30) -> dict:
     """
-    Verify SIMD solution correctness against scalar baseline using SimdBench harness.
+    Compile the candidate and compare it with the scalar code on many inputs.
+    TSVC kernels also get valid lengths and random values beyond the dataset's test.
     """
+    problem = forbidden_code(task_data, simd_solution)
+    if problem:
+        return _result("compilation_error", problem)
 
-    # Extract intrinsic type for compiler flags
-    intrinsic = task_data.get("intrinsic", "AVX")
-    arch_flags = get_arch_flags(intrinsic)
-    scalar_solution=task_data['solution_scalar']
-    test_correctness = task_data['test_correctness']
+    token = secrets.token_hex(16)
+    source, line_offset = build_program(task_data, simd_solution, token)
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        (tmp / "test.cpp").write_text(source)
+        flags = ("-std=c++17", "-O3", *get_arch_flags(task_data.get("intrinsic", "AVX")).split())
+        built = run_limited(
+            ["g++", *flags, "-fdiagnostics-format=json", "-include", precompiled_header(*flags),
+             "test.cpp", "-o", "test.out"],
+            cwd=tmp, timeout=timeout)
+        if built.timed_out:
+            return _result("compilation_error", "Compilation timed out")
+        if built.returncode != 0:
+            return _result("compilation_error", parse_error_json(built.stderr, "test.cpp", line_offset))
 
-    prefix_part = TEMPLATE.split('{SIMD_SOLUTION}')[0].format(
-        SCALAR_SOLUTION=task_data["solution_scalar"],
-        ITERATIONS=iterations
-    )
-    line_offset = prefix_part.count('\n')
-
-    # Generate complete C++ test file
-    cpp_code = generate_correctness_test(
-        scalar_solution=scalar_solution,
-        simd_solution=simd_solution,
-        test_harness=test_correctness,
-        iterations=iterations
-    )
-
-    # intialize output variables
-    compiles = False
-    correct = False
-    outcome = None
-    feedback = None
-
-    # Compile and run
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tmpdir = Path(tmpdir)
-        cpp_file = tmpdir / "test.cpp"
-        exe_file = tmpdir / "test.out"
-
-        # Write C++ file
-        cpp_file.write_text(cpp_code)
-        header_path = Path(__file__).parent / "utils.hpp"
-        # Compile (test)
-        compile_cmd = [
-            "g++", "-std=c++17", "-O3",
-            "-fdiagnostics-format=json",
-            "-include", str(header_path),
-            *arch_flags.split(),
-            str(cpp_file), "-o", str(exe_file)
-        ]
-
-        try:
-            compile_result = subprocess.run(
-                compile_cmd,
-                capture_output=True,
-                text=True,
-                timeout=timeout
-            )
-
-            if compile_result.returncode != 0:
-                outcome = "compilation_error"
-                feedback = parse_error_json(compile_result.stderr, str(cpp_file), line_offset)
-            else:
-                compiles = True
-
-        except subprocess.TimeoutExpired:
-            outcome = "compilation_error"
-            feedback = "Compilation timed out"
-        except Exception as e:
-            outcome = "compilation_error"
-            feedback = f"Compilation error:\n{str(e)}"
-
-        # Run correctness test
-        if compiles:
-            try:
-                result = subprocess.run(
-                    [str(exe_file)],
-                    capture_output=True,
-                    text=True,
-                    timeout=timeout
-                )
-
-                if result.returncode != 0:
-                    outcome = 'runtime_error'
-                    feedback = str(result.stderr)
-
-                else:
-                    # Parse JSON output
-                    output = result.stdout.strip()
-                    match = re.search(r'\{\s*"correctness"\s*:\s*"?(\d)"?\s*\}', output)
-
-                    if not match:
-                        print(f"Could not parse output:\n{output}")
-                        raise NotImplementedError # something is wrong
-
-                    passed = match.group(1) == "1"
-                    if passed:
-                        correct = True
-                    else:
-                        outcome = "correctness_error"
-                        feedback = "Your solution did not produce the expected outputs."
-
-            except subprocess.TimeoutExpired:
-                outcome = 'runtime_error'
-                feedback = "Execution error: (timed out)"
-            except Exception as e:
-                outcome = 'runtime_error'
-                feedback = str(e)
-    # if not compiles:
-    #     print('DEBUG ########')
-    #     print('unfiltered feedback\n')
-    #     print('feedback')
-
-    #     print('\n\nfiltered feedback\n')
-
-    return {
-        'compiles': compiles,
-        'correct': correct,
-        'outcome': outcome,
-        'feedback': feedback
-    }
+        ran = run_limited(["./test.out"], cwd=tmp, timeout=timeout, isolate_network=True)
+        if ran.timed_out:
+            return _result("runtime_error", "Execution error: (timed out)", compiles=True)
+        if ran.returncode == 0 and token in ran.stdout:
+            return _result(compiles=True, correct=True)
+        if ran.returncode == 1:
+            return _result("correctness_error", ran.stderr.strip()[-600:] or
+                           "Your solution did not produce the expected outputs.", compiles=True)
+        return _result("runtime_error", ran.stderr.strip()[-600:] or
+                       f"The program stopped with code {ran.returncode}.", compiles=True)
 
 
-def generate_correctness_test(
-    scalar_solution: str, simd_solution: str, test_harness: str, iterations: int
-) -> str:
-    """Generate complete C++ file with all necessary components."""
-    return TEMPLATE.format(
-        ITERATIONS=iterations,
-        SCALAR_SOLUTION=scalar_solution,
-        SIMD_SOLUTION=simd_solution,
-        TEST_HARNESS=test_harness
-    )
+def measure_vector_share(task_data: dict, simd_solution: str, timeout: int = 30):
+    """Share of executed instructions that are 256-bit, or None if it cannot be measured."""
+    share = _vector_share(task_data, simd_solution, timeout, ())
+    if share is None:  # for example, the solution was declared `inline` and disappeared
+        share = _vector_share(task_data, simd_solution, timeout, ("-fno-inline",))
+    return share
+
+
+def _vector_share(task_data, simd_solution, timeout, extra_flags):
+    source, _ = build_program(task_data, simd_solution, "unused", coverage=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        (tmp / "cover.cpp").write_text(source)
+        flags = ("-std=c++17", *coverage.COMPILE_FLAGS, *extra_flags,
+                 *get_arch_flags(task_data.get("intrinsic", "AVX")).split())
+        built = run_limited(
+            ["g++", *flags, "-include", precompiled_header(*flags), "-S", "cover.cpp", "-o", "cover.s"],
+            cwd=tmp, timeout=timeout)
+        if built.returncode != 0:
+            return None
+        counted = coverage.instrument((tmp / "cover.s").read_text(), task_data["entrypoint_simd"])
+        if counted is None:
+            return None
+        (tmp / "cover.s").write_text(counted)
+        if run_limited(["g++", "cover.s", "-o", "cover.out"], cwd=tmp, timeout=timeout).returncode != 0:
+            return None
+        ran = run_limited(["./cover.out", "coverage"], cwd=tmp, timeout=timeout, isolate_network=True)
+        found = re.search(r"^COVERAGE (\d+) (\d+)$", ran.stdout, re.M)
+        if not found or int(found[2]) == 0:
+            return None
+        return int(found[1]) / int(found[2])
 
 
 def get_arch_flags(intrinsic: str) -> str:
@@ -168,7 +158,6 @@ def get_arch_flags(intrinsic: str) -> str:
     return flags_map.get(intrinsic, "-march=native")
 
 
-
 def extract_code(simd_code_raw: str) -> str:
     """
     Extracts code from model solution
@@ -181,65 +170,3 @@ def extract_code(simd_code_raw: str) -> str:
         # Fallback: remove stray backticks if no match
         code = re.sub(r'```+', '', simd_code_raw).strip()
     return code
-
-
-
-# Example usage
-if __name__ == "__main__":
-    # Example task data (from SimdBench)
-    task_data = {
-        "task_id": "SimdBench_0_AVX",
-        "solution_scalar": """void conditional_move(const int64_t *src, int64_t *dst, const bool *mask, size_t length) {
-    for (size_t i = 0; i < length; i++) {
-        if (mask[i]) dst[i] = src[i];
-    }
-}""",
-        "test_correctness": """bool correctness_check(int iterations) {
-    Random rng;
-    for (int i = 0; i < iterations; i++){
-        size_t length = Small_Arg_1D;
-        std::vector<int64_t> src(length); rng.initialize_vector_with_random_values(src);
-        std::vector<int64_t> dst(length); rng.initialize_vector_with_random_values(dst);
-        std::vector<int64_t> dst_simd(dst);
-        std::vector<uint8_t> mask(length); rng.initialize_vector_with_random_values(mask, true);
-
-        conditional_move(src.data(), dst.data(), reinterpret_cast<const bool*>(mask.data()), length);
-        conditional_move_simd(src.data(), dst_simd.data(), reinterpret_cast<const bool*>(mask.data()), length);
-
-        if(!allclose(dst, dst_simd)){
-            if(ERROR_PRINT) std::cerr << "Correctness check failed!" << std::endl;
-            return false;
-        }
-    }
-    return true;
-}
-
-int main() {
-    bool pass = correctness_check(ITERATIONS);
-    printf("{ \\"correctness\\": %s }\\n", pass ? "1" : "0");
-    return 0;
-}""",
-        "intrinsic": "AVX"
-    }
-
-    # Example SIMD solution
-    simd_solution = """void conditional_move_simd(const int64_t *src, int64_t *dst, const bool *mask, size_t length) {
-    size_t i = 0;
-    for (; i + 4 <= length; i += 4) {
-        __m256i src_vec = _mm256_loadu_si256((__m256i*)&src[i]);
-        __m256i dst_vec = _mm256_loadu_si256((__m256i*)&dst[i]);
-        __m256i mask_vec = _mm256_set_epi64x(mask[i+3] ? -1 : 0, mask[i+2] ? -1 : 0,
-                                             mask[i+1] ? -1 : 0, mask[i] ? -1 : 0);
-        __m256i result = _mm256_blendv_epi8(dst_vec, src_vec, mask_vec);
-        _mm256_storeu_si256((__m256i*)&dst[i], result);
-    }
-    for (; i < length; i++) {
-        if (mask[i]) dst[i] = src[i];
-    }
-}"""
-
-    # Verify
-    results = verify_simd_correctness(task_data, simd_solution)
-    print(results)
-    # print(f"Verification: {'PASSED' if passed else 'FAILED'}")
-    # print(f"Message: {message}")

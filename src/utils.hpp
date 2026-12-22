@@ -22,6 +22,10 @@
 #include <cassert>
 #include <cfloat>
 #include <map>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <climits>
 
 #ifndef ITERATIONS
@@ -71,9 +75,8 @@ class Random {
 
     public:
         Random() {
-            // a true random value
-            std::random_device rd;
-            rng = std::mt19937(rd());
+            // Fixed seed: the same solution must always get the same verdict.
+            rng = std::mt19937(DEFAULT_SEED);
         }
 
         Random(uint32_t seed){

@@ -11,16 +11,27 @@
 - Verification contains verifier classes (WIP)
 
 
-## Run
+## Verifier
+A candidate earns reward 1 only if all three hold, otherwise 0:
+
+1. it compiles;
+2. it matches the scalar code on the dataset's test and, for TSVC, on many valid lengths and random values (`src/verification/specs.py`, `harness.py`);
+3. at least 2% of the instructions it executes are 256-bit AVX (`src/verification/coverage.py`).
+
+Speed is measured separately (`src/speedup.py`) and never changes the reward.
+Generated programs run with time, memory and file limits (`src/verification/sandbox.py`).
+This is not a full security boundary, so run it in a disposable container.
+
+Needs Linux, an AVX2 + FMA processor and GCC 12 or newer. No GPU.
 
 ```
-cd src
-git clone https://github.com/google/benchmark.git
-cd benchmark
-cmake -E make_directory "build"
-cmake -E chdir "build" cmake -DBENCHMARK_DOWNLOAD_DEPENDENCIES=on -DCMAKE_BUILD_TYPE=Release ../
-cmake --build "build" --config Release
+apt install g++ libbenchmark-dev
+pip install pytest
+python -m pytest src/tests/test_verifier.py     # about a minute
+python -m scripts.verify_regression             # all 287 tasks, about 7 minutes on 4 cores
 ```
+
+If Google Benchmark is not installed system-wide, set `BENCHMARK_INCLUDE` and `BENCHMARK_LIB`.
 
 ## Related links
 - [Baseline model outputs (Qwen2.5-Coder) pass@5](https://drive.google.com/file/d/1YyZxkFOjTxAkBqx40YXieJg3_A0r2-uk/view?usp=sharing)
