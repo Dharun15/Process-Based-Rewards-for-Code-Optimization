@@ -17,6 +17,33 @@ INSTALL = """%%capture
 !uv pip install --system "unsloth==2025.11.6" "unsloth_zoo==2025.11.6" "torchao==0.13.0" \\
     "vllm==0.10.2" "transformers==4.56.2" bitsandbytes"""
 
+# vLLM 0.10.2 cannot compile the model on a T4: Unsloth's default asks for full CUDA graphs, which
+# the attention code used on that GPU does not support. Turning compilation off changes the speed,
+# not which weights are used. Only the notebook's copy of engine.py gets this.
+T4_FIX = ("fast_inference=True", "fast_inference=True, enforce_eager=True, compilation_config=0")
+
+RUN = """import os
+!rm -f lora_sync.json
+!python -m scripts.lora_sync_test --backend project --out lora_sync.json > lora_sync.log 2>&1
+!grep phrase lora_sync.log
+if not os.path.exists("lora_sync.json"):
+    print("\\nThe test did not finish. End of the log:\\n")
+    !tail -n 60 lora_sync.log"""
+
+DOWNLOAD = """import os
+from google.colab import files
+for name in ("lora_sync.json", "lora_sync.log"):
+    if os.path.exists(name):
+        files.download(name)"""
+
+
+def notebook_copy(name):
+    code = (ROOT / name).read_text()
+    if name == "src/engine.py":
+        assert code.count(T4_FIX[0]) == 1
+        code = code.replace(*T4_FIX)
+    return f"%%writefile {name}\n{code}"
+
 
 def cell(kind, text):
     extra = {"outputs": [], "execution_count": None} if kind == "code" else {}
@@ -27,13 +54,12 @@ def main():
     cells = [
         cell("markdown", "# LoRA sync test\n\nChecks whether the text generator uses the weights being trained.\n\n"
                          "1. Runtime > Change runtime type > T4 GPU\n2. Run the install cell, then Runtime > Restart session\n"
-                         "3. Run the remaining cells. The last one prints five result lines."),
+                         "3. Run the remaining cells. The test takes a few minutes and prints five result lines."),
         cell("code", INSTALL),
         cell("code", "!mkdir -p src scripts\n!nvidia-smi --query-gpu=name,memory.total --format=csv"),
-        *(cell("code", f"%%writefile {name}\n" + (ROOT / name).read_text()) for name in FILES),
-        cell("code", "!python -m scripts.lora_sync_test --backend project --out lora_sync.json 2>&1 "
-                     "| tee lora_sync.log | grep -E 'phrase|Error|error'"),
-        cell("code", "from google.colab import files\nfiles.download('lora_sync.json')\nfiles.download('lora_sync.log')"),
+        *(cell("code", notebook_copy(name)) for name in FILES),
+        cell("code", RUN),
+        cell("code", DOWNLOAD),
     ]
     notebook = {"nbformat": 4, "nbformat_minor": 0, "cells": cells,
                 "metadata": {"accelerator": "GPU", "colab": {"gpuType": "T4"},

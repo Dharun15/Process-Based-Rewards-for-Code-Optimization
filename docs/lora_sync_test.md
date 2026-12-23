@@ -39,5 +39,6 @@ So passing the adapter is not enough. Each update also needs a new number, or vL
 ## GPU run
 
 Open `notebooks/lora_sync_test.ipynb` in Google Colab with a free T4 GPU and follow the first cell.
-It uses the package versions from the December logs and Qwen2.5-Coder 0.5B. The notebook itself has
-not been run yet.
+It uses the package versions from the December logs and Qwen2.5-Coder 0.5B. In its copy
+of `engine.py`, vLLM's compilation is turned off, because vLLM 0.10.2 fails to start on a T4 with it.
+There is no GPU result yet.
