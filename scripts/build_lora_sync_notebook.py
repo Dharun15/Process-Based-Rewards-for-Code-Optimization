@@ -22,11 +22,10 @@ INSTALL = """%%capture
 # not which weights are used. Only the notebook's copy of engine.py gets this.
 T4_FIX = ("fast_inference=True", "fast_inference=True, enforce_eager=True, compilation_config=0")
 
-RUN = """import os
-!rm -f lora_sync.json
+RUN = """!rm -f lora_sync.json
 !python -m scripts.lora_sync_test --backend project --out lora_sync.json > lora_sync.log 2>&1
 !grep phrase lora_sync.log
-if not os.path.exists("lora_sync.json"):
+if "all phrase tests finished" not in open("lora_sync.log").read():
     print("\\nThe test did not finish. End of the log:\\n")
     !tail -n 60 lora_sync.log"""
 
@@ -54,7 +53,7 @@ def main():
     cells = [
         cell("markdown", "# LoRA sync test\n\nChecks whether the text generator uses the weights being trained.\n\n"
                          "1. Runtime > Change runtime type > T4 GPU\n2. Run the install cell, then Runtime > Restart session\n"
-                         "3. Run the remaining cells. The test takes a few minutes and prints five result lines."),
+                         "3. Run the remaining cells. The test takes a few minutes and prints six result lines."),
         cell("code", INSTALL),
         cell("code", "!mkdir -p src scripts\n!nvidia-smi --query-gpu=name,memory.total --format=csv"),
         *(cell("code", notebook_copy(name)) for name in FILES),

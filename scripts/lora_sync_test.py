@@ -25,6 +25,7 @@ MAX_STEPS = 500
 LEARNED = 0.05   # stop teaching at this loss
 SAME = 0.3       # a smaller average gap in log probability means "the same weights"
 NEW_TOKENS = 12
+ONE, TWO = 101, 102  # adapter numbers; Unsloth hands out its own from 1 upwards
 
 
 class TinyBackend:
@@ -72,6 +73,30 @@ class TinyBackend:
                                  **({"lora_request": request} if request else {}))
 
 
+def accept_unsloth_adapter_path():
+    """Let Unsloth 2025.11.6 load an adapter from a folder into vLLM 0.10.2.
+
+    Unsloth calls the folder `lora_path`, this vLLM calls it `lora_dir`, so every request
+    that points at a folder crashes. Only the name differs. This changes nothing about
+    which weights are used.
+    """
+    import inspect
+    from vllm.lora.models import LoRAModel
+
+    original = LoRAModel.from_local_checkpoint
+    if "lora_dir" not in inspect.signature(original).parameters:
+        return
+
+    def renamed(cls, *args, lora_path=None, **kwargs):
+        if lora_path is not None:
+            kwargs["lora_dir"] = lora_path
+        return original(*args, **kwargs)
+
+    # Unsloth looks at the parameter names before calling, so keep the original ones visible.
+    renamed.__signature__ = inspect.signature(LoRAModel.__dict__["from_local_checkpoint"].__func__)
+    LoRAModel.from_local_checkpoint = classmethod(renamed)
+
+
 class ProjectBackend:
     """This project's UnifiedPolicyEngine, exactly as the trainer uses it."""
 
@@ -79,6 +104,7 @@ class ProjectBackend:
         from src.engine import UnifiedPolicyEngine  # imports unsloth first, as it needs
         from src.config import EngineConfig, LoraConfig, ModelConfig, PrintConfig
 
+        accept_unsloth_adapter_path()
         self.folder = Path(folder)
         self.engine = UnifiedPolicyEngine(
             EngineConfig(model=ModelConfig(model_name="Qwen/Qwen2.5-Coder-0.5B-Instruct", max_seq_length=512),
@@ -170,21 +196,25 @@ def main():
         def record(when, how, phrase, request=None):
             rows.append({"when": when, "how": how, **measure(backend, phrase, request)})
             print(json.dumps(rows[-1]), flush=True)
+            if args.out:  # after every row, so a later crash loses nothing
+                Path(args.out).write_text(json.dumps(rows, indent=1))
 
         first, second = backend.phrases
         teach(backend, first)
         path1 = backend.save_adapter("adapter1")
         record("after phrase 1", "as the project does now (no adapter passed)", first)
-        record("after phrase 1", "adapter passed", first, backend.adapter_request("one", 1, path1))
+        record("after phrase 1", "adapter passed", first, backend.adapter_request("one", ONE, path1))
 
         teach(backend, second)
         path2 = backend.save_adapter("adapter2")
         record("after phrase 2", "as the project does now (no adapter passed)", second)
-        record("after phrase 2", "new adapter, old number reused", second, backend.adapter_request("one", 1, path2))
-        record("after phrase 2", "new adapter, new number", second, backend.adapter_request("two", 2, path2))
-
-    if args.out:
-        Path(args.out).write_text(json.dumps(rows, indent=1))
+        record("after phrase 2", "new adapter, old number reused", second, backend.adapter_request("one", ONE, path2))
+        record("after phrase 2", "new adapter, new number", second, backend.adapter_request("two", TWO, path2))
+        if args.backend == "project":
+            # Unsloth's own way: weights straight from memory, and a new number every time.
+            record("after phrase 2", "Unsloth load_lora from memory", second,
+                   backend.model.load_lora(path2, load_tensors=True))
+        print("all phrase tests finished", flush=True)
 
 
 if __name__ == "__main__":
