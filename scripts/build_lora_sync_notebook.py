@@ -11,9 +11,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 FILES = ["src/config.py", "src/engine.py", "scripts/lora_sync_test.py"]
 # Same versions as the December training logs, so the test covers the setup that collapsed.
+# unsloth_zoo and torchao are pinned too: their newest releases need a newer torch than 2.8.0.
 INSTALL = """%%capture
 !pip install uv
-!uv pip install --system "unsloth==2025.11.6" "vllm==0.10.2" "transformers==4.56.2" bitsandbytes"""
+!uv pip install --system "unsloth==2025.11.6" "unsloth_zoo==2025.11.6" "torchao==0.13.0" \\
+    "vllm==0.10.2" "transformers==4.56.2" bitsandbytes"""
 
 
 def cell(kind, text):
