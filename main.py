@@ -1,17 +1,15 @@
 # imports
-from src.config import ModelConfig, LoraConfig, GSPOConfig, EngineConfig, TrainerConfig
+from datetime import datetime
+from pathlib import Path
+
+from src.config import ModelConfig, LoraConfig, GSPOConfig, EngineConfig, PrintConfig, TrainerConfig
 from src.dataloader import SimdBenchDataset, SimdBenchDataLoader
 # from src.engine import UnifiedPolicyEngine
 from src.trainer import MultiTurnRLTrainer
-from src.init_util import check_google_benchmark
 from src.verification.exclusions import use_for_rl
 
 
 if __name__ == "__main__":
-    # check environment for dependencies
-    # check for google benchmark
-    check_google_benchmark() # throws error if google benchmark not installed
-
     # A. Configuration
     # Use a small model and short sequence for quick testing
     model_cfg = ModelConfig(
@@ -33,9 +31,21 @@ if __name__ == "__main__":
         clip_ratio=0.2
     )
 
+    # every run writes to its own folder; output/ is ignored by Git
+    run_dir = Path("output") / datetime.now().strftime("%Y%m%d-%H%M%S")
+    solutions_dir = run_dir / "solutions"
+    solutions_dir.mkdir(parents=True)
+
+    print_cfg = PrintConfig(
+        metrics_save_path=str(run_dir / "metrics.csv"),
+        coverage_log_path=str(run_dir / "coverage.jsonl"),
+        sol_save_path=str(solutions_dir)
+    )
+
     trainer_cfg = TrainerConfig(
         engine=engine_cfg,
         gspo=gspo_cfg,
+        print_config=print_cfg,
         epochs=1,                # 1 Epoch for testing
         max_turns=1,             # Single turn per math problem
         parallel_trajectories=2, # Batch size of 2
@@ -76,7 +86,7 @@ if __name__ == "__main__":
     print(">>> Starting Training Loop...")
     trainer.train(dataloader)
 
-    print(">>> Test Complete. Saving Adapter...")
-    # engine.model.save_pretrained("debug_output_lora")
-    # engine.tokenizer.save_pretrained("debug_output_lora")
-    print(">>> Saved to 'debug_output_lora'")
+    print(">>> Training Complete. Saving Adapter...")
+    adapter_dir = run_dir / "adapter"
+    trainer.engine.save_model(str(adapter_dir))
+    print(f">>> Saved to '{adapter_dir}'")
