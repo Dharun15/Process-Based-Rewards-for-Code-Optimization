@@ -6,7 +6,7 @@ from src.config import ModelConfig, LoraConfig, GSPOConfig, EngineConfig, PrintC
 from src.dataloader import SimdBenchDataset, SimdBenchDataLoader
 # from src.engine import UnifiedPolicyEngine
 from src.trainer import MultiTurnRLTrainer
-from src.verification.exclusions import use_for_rl
+from src.splits import use_for_training
 
 
 if __name__ == "__main__":
@@ -79,7 +79,7 @@ if __name__ == "__main__":
     )
 
     # D. Data
-    dataset = SimdBenchDataset('data/processed/simd-all-fixed-avx.jsonl', keep=use_for_rl)
+    dataset = SimdBenchDataset('data/processed/simd-all-fixed-avx.jsonl', keep=use_for_training)
     dataloader = SimdBenchDataLoader(dataset)
 
     # E. Run

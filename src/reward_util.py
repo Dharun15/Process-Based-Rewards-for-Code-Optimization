@@ -53,15 +53,16 @@ def get_task_indices(trajectories):
         task_indices[task_id].append(i)
     return task_indices
 
-def normalize_rewards_per_task(batched_rewards, task_indices, eps=1e-8) -> np.ndarray:
+def center_rewards_per_turn(batched_rewards, task_indices) -> np.ndarray:
+    """
+    Reward minus the average of all tries at the same task and the same turn.
+    Earlier turns hold more future credit, so turns must not share one average.
+    Not divided by the std, which would blow small differences up to full size.
+    """
     advantages = np.zeros_like(batched_rewards)
-    for task_id, indices in task_indices.items():
+    for indices in task_indices.values():
         task_rewards = batched_rewards[indices]  # (num_traj_for_task, num_turns)
-        mean = task_rewards.mean()
-        std = task_rewards.std()
-        advantages[indices] = (task_rewards - mean) / (std + eps)
-        # print(f"[normalize_rewards_per_task] task_id: {task_id} | "
-        #       f"mean: {mean:.6f} | std: {std:.6f}")
+        advantages[indices] = task_rewards - task_rewards.mean(axis=0)
     return advantages
 
 def compute_advantages(
@@ -75,7 +76,7 @@ def compute_advantages(
     fca_rewards = compute_future_credit(batched_rewards) # batched rewards w/ future credit assignment
 
     task_indices = get_task_indices(trajectories) # group indices by task
-    advantages = normalize_rewards_per_task(fca_rewards, task_indices) # batched advantage calculation
+    advantages = center_rewards_per_turn(fca_rewards, task_indices) # batched advantage calculation
 
     for i, traj in enumerate(trajectories): # repack advantages into trajectories
         for t, turn in enumerate(traj["turns"]):
