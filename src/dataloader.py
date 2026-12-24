@@ -1,5 +1,5 @@
 import json
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, Callable, List, Optional
 from torch.utils.data import Dataset
 
 import numpy as np
@@ -16,15 +16,19 @@ class SimdBenchDataset(Dataset):
     def __init__(
         self,
         jsonl_path: str,
-        metadata_fields: Optional[List[str]] = None
+        metadata_fields: Optional[List[str]] = None,
+        keep: Optional[Callable[[Dict[str, Any]], bool]] = None
     ):
         """
         Args:
             jsonl_path: Path to the JSONL file containing SimdBench tasks
             metadata_fields: List of fields to preload for fast access.
                            Defaults to ['task_id', 'kernel_type', 'architecture']
+            keep: Only tasks for which this returns True are used, for example
+                  src.verification.exclusions.use_for_rl
         """
         self.jsonl_path = jsonl_path
+        self.keep = keep
         self.metadata_fields = metadata_fields or ['task_id', 'kernel_type', 'architecture']
 
         # File offsets for each task (only ints in memory)
@@ -38,12 +42,12 @@ class SimdBenchDataset(Dataset):
         with open(self.jsonl_path, 'r') as f:
             offset = 0
             for line in f:
-                self.offsets.append(offset)
-
                 # Parse just to extract metadata fields
                 data = json.loads(line)
-                meta = {field: data.get(field) for field in self.metadata_fields}
-                self.metadata.append(meta)
+                if self.keep is None or self.keep(data):
+                    self.offsets.append(offset)
+                    meta = {field: data.get(field) for field in self.metadata_fields}
+                    self.metadata.append(meta)
 
                 # Update offset for next line
                 offset += len(line.encode('utf-8'))
@@ -79,9 +83,6 @@ class SimdBenchDataset(Dataset):
             if all(meta.get(k) == v for k, v in kwargs.items()):
                 matching_indices.append(idx)
         return matching_indices
-
-
-
 
 
 class SimdBenchDataLoader:

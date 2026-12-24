@@ -1,0 +1,42 @@
+[
+ {
+  "when": "after phrase 1",
+  "how": "as the project does now (no adapter passed)",
+  "said_phrase": "0/8",
+  "gap_to_trained": 1.6482,
+  "gap_to_original": 0.0016,
+  "weights_used": "original"
+ },
+ {
+  "when": "after phrase 1",
+  "how": "adapter passed",
+  "said_phrase": "8/8",
+  "gap_to_trained": 0.0,
+  "gap_to_original": 6.9805,
+  "weights_used": "trained"
+ },
+ {
+  "when": "after phrase 2",
+  "how": "as the project does now (no adapter passed)",
+  "said_phrase": "0/8",
+  "gap_to_trained": 4.6095,
+  "gap_to_original": 0.0013,
+  "weights_used": "original"
+ },
+ {
+  "when": "after phrase 2",
+  "how": "new adapter, old number reused",
+  "said_phrase": "0/8",
+  "gap_to_trained": 0.6382,
+  "gap_to_original": 7.2132,
+  "weights_used": "neither"
+ },
+ {
+  "when": "after phrase 2",
+  "how": "new adapter, new number",
+  "said_phrase": "8/8",
+  "gap_to_trained": 0.0,
+  "gap_to_original": 7.8487,
+  "weights_used": "trained"
+ }
+]

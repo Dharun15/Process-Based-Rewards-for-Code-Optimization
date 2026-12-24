@@ -13,6 +13,9 @@ TrainerConfig
 
 """
 
+# Average log prob gap between trainer and vLLM above which training prints a warning.
+LOG_PROB_GAP_LIMIT = 0.1
+
 @dataclass
 class PrintConfig:
     """
@@ -23,6 +26,7 @@ class PrintConfig:
     reward_and_speedup : bool = False
     sol_save_path: str = ""
     metrics_save_path: str = ""
+    coverage_log_path: str = "" # one JSON line per attempt, including its AVX share
 
 @dataclass
 class ModelConfig:

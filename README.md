@@ -31,6 +31,18 @@ python -m pytest src/tests/test_verifier.py     # about a minute
 python -m scripts.verify_regression             # all 287 tasks, about 7 minutes on 4 cores
 ```
 
+Latest outputs are in `results/verifier/`.
+
+**Training and evaluation tasks.** RL trains on 147 TSVC kernels. Four are left out for now, see
+`docs/rl_training_exclusions.md`. All 136 SimdBench tasks are kept for evaluation.
+
+**AVX coverage log.** Set `PrintConfig.coverage_log_path` to write the AVX share of every attempt.
+The metrics file also holds the average share and how many passed solutions are below 5%.
+
+**LoRA sync test.** See `docs/lora_sync_test.md`.
+
+**Adapter handling in the engine.** See `docs/engine_sync.md`.
+
 If Google Benchmark is not installed system-wide, set `BENCHMARK_INCLUDE` and `BENCHMARK_LIB`.
 
 ## Related links

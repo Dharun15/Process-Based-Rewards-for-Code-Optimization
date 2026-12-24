@@ -3,11 +3,13 @@
 import torch
 from src.engine import UnifiedPolicyEngine
 from src.verifier import verify_batch
-from src.config import TrainerConfig
+from src.config import LOG_PROB_GAP_LIMIT, TrainerConfig
 from src.reward_util import compute_immediate_reward, compute_advantages
 from src.rl_util import compute_policy_loss_gspo
 from src.train_util import construct_user_prompt, get_system_prompt, parse_response
-from src.metrics_util import compute_reward_distribution, compute_performance_metrics, write_metrics_csv
+from src.metrics_util import (
+    append_coverage_log, compute_performance_metrics, compute_reward_distribution, write_metrics_csv
+)
 
 class MultiTurnRLTrainer():
     def __init__(self,
@@ -43,7 +45,7 @@ class MultiTurnRLTrainer():
         if self.print_config.metrics_save_path != "":
             with open(self.print_config.metrics_save_path, "w") as f:
                 f.write(
-                    "epoch, step, avg_rwd, std_rwd, per_format, per_corr, per_pass, off_loss, off_KL, off_clip\n"
+                    "epoch, step, avg_rwd, std_rwd, per_format, per_corr, per_pass, avg_avx, per_low_avx, off_loss, off_KL, off_clip, adapter_id, gap_mean, gap_max, gap_compared\n"
                 )
 
 
@@ -51,6 +53,16 @@ class MultiTurnRLTrainer():
             for batch_idx, batch in enumerate(dataloader): # loop through batches
                 # 1. per-batch rollout
                 trajectories = self.rollout(batch['tasks'])
+
+                # did vLLM sample from the model we are about to update?
+                adapter_id = self.engine.adapter.lora_int_id
+                gap = self.engine.compare_log_probs(trajectories)
+                print(f"[Epoch {epoch} Step {batch_idx}] Adapter {adapter_id} | "
+                      f"Log prob gap trainer/vLLM: {gap['mean']:.4f} mean, {gap['max']:.4f} max "
+                      f"({gap['compared']:.1f}% of tokens compared)")
+                if not gap['mean'] <= LOG_PROB_GAP_LIMIT: # also true for nan
+                    print(f"WARNING: the gap is not below {LOG_PROB_GAP_LIMIT}. "
+                          "vLLM may not be using the weights being trained.")
 
                 # 2. calculate policy gradients to update policy
                 # on-policy update
@@ -78,6 +90,10 @@ class MultiTurnRLTrainer():
                 print(f"Correct Format%: {perf_metrics['correct_format']:.4f}")
                 print(f"Correct%: {perf_metrics['correct']:.4f}")
                 print(f"Correct with SIMD%: {perf_metrics['passed']:.4f}")
+                print(f"AVX share of passed solutions: {perf_metrics['avg_vector_share']:.4f} "
+                      f"({perf_metrics['low_vector_share']:.1f}% of them are close to the limit)")
+                if self.print_config.coverage_log_path:
+                    append_coverage_log(trajectories, epoch, batch_idx, self.print_config.coverage_log_path)
 
                 write_metrics_csv(
                     epoch=epoch,
@@ -87,9 +103,13 @@ class MultiTurnRLTrainer():
                     per_format=perf_metrics['correct_format'],
                     per_correct=perf_metrics['correct'],
                     per_passed=perf_metrics['passed'],
+                    avg_vector_share=perf_metrics['avg_vector_share'],
+                    per_low_vector_share=perf_metrics['low_vector_share'],
                     loss=off_policy_loss,
                     kl=off_policy_metrics['actor/ppo_kl'],
                     clip=off_policy_metrics['actor/pg_clipfrac'],
+                    adapter_id=adapter_id,
+                    gap=gap,
                     csv_path=self.print_config.metrics_save_path
                 )
 
@@ -210,7 +230,7 @@ class MultiTurnRLTrainer():
         eval should contain 'outcome' and 'feedback'
         """
         evals = [
-            parse_response(response, env['context_buffer']['task']['entrypoint_simd'], self.use_cot)
+            parse_response(response.text, env['context_buffer']['task']['entrypoint_simd'], self.use_cot)
             for env, response in zip(envs, responses)
         ]
         parsed = [(e['simd_solution'], e['cot']) for e in evals]
@@ -241,11 +261,14 @@ class MultiTurnRLTrainer():
                 "task_id": eval['task_id'],
                 "turn": turn,
                 "prompt": prompts[i],
-                "response": response,
+                "response": response.text,
+                "sampled": response, # tokens and log probs from vLLM
                 "reward": float(reward),
                 "correct_format": bool(eval['correct_format']),
                 "correct": bool(eval.get('correct')),
-                "passed": bool(eval.get('passed'))
+                "passed": bool(eval.get('passed')),
+                "outcome": eval['outcome'],
+                "vector_share": eval.get('vector_share')
             })
         return envs
 
