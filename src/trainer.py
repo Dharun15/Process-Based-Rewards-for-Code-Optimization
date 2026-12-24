@@ -45,7 +45,7 @@ class MultiTurnRLTrainer():
         if self.print_config.metrics_save_path != "":
             with open(self.print_config.metrics_save_path, "w") as f:
                 f.write(
-                    "epoch, step, avg_rwd, std_rwd, per_format, per_corr, per_pass, avg_avx, per_low_avx, off_loss, off_KL, off_clip, adapter_id, gap_mean, gap_max, gap_compared\n"
+                    "epoch, step, avg_rwd, std_rwd, per_format, per_corr, per_pass, avg_avx, per_low_avx, off_loss, off_KL, off_clip, adapter_id, gap_mean, gap_max, gap_compared, per_cut_off\n"
                 )
 
 
@@ -88,6 +88,7 @@ class MultiTurnRLTrainer():
                 print("Model Collapse Metrics: ")
                 print(f"Reward AVG: {reward_avg:.6f}\t\tReward STD: {reward_std:.6f}")
                 print(f"Correct Format%: {perf_metrics['correct_format']:.4f}")
+                print(f"Cut off by the token limit%: {perf_metrics['cut_off']:.4f}")
                 print(f"Correct%: {perf_metrics['correct']:.4f}")
                 print(f"Correct with SIMD%: {perf_metrics['passed']:.4f}")
                 print(f"AVX share of passed solutions: {perf_metrics['avg_vector_share']:.4f} "
@@ -110,6 +111,7 @@ class MultiTurnRLTrainer():
                     clip=off_policy_metrics['actor/pg_clipfrac'],
                     adapter_id=adapter_id,
                     gap=gap,
+                    per_cut_off=perf_metrics['cut_off'],
                     csv_path=self.print_config.metrics_save_path
                 )
 
@@ -263,6 +265,7 @@ class MultiTurnRLTrainer():
                 "prompt": prompts[i],
                 "response": response.text,
                 "sampled": response, # tokens and log probs from vLLM
+                "cut_off": response.cut_off,
                 "reward": float(reward),
                 "correct_format": bool(eval['correct_format']),
                 "correct": bool(eval.get('correct')),
@@ -295,12 +298,13 @@ class MultiTurnRLTrainer():
         # unpack prompts and responses
         prompts = [t["prompt"] for t in trajectories]
         responses = [t["response"] for t in trajectories]
+        finished = [t["sampled"].finished for t in trajectories]
         self.engine.set_train_mode()
         if requires_grad:
-            old_log_probs, masks = self.engine.generate_log_probs(prompts, responses, self.mini_batch_size)
+            old_log_probs, masks = self.engine.generate_log_probs(prompts, responses, self.mini_batch_size, finished)
         else:
             with torch.no_grad():
-                old_log_probs, masks = self.engine.generate_log_probs(prompts, responses, self.mini_batch_size)
+                old_log_probs, masks = self.engine.generate_log_probs(prompts, responses, self.mini_batch_size, finished)
         return old_log_probs, masks
 
     def process_trajectories(self, trajectories, current_log_probs, current_mask):

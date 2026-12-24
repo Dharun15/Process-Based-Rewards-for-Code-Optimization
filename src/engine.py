@@ -19,6 +19,8 @@ class SampledResponse:
     text: str
     token_ids: list[int]
     log_probs: list[float]  # what vLLM gave each sampled token, before temperature
+    finished: bool          # the model wrote the end token itself
+    cut_off: bool           # stopped by the token limit
 
 
 class UnifiedPolicyEngine:
@@ -204,6 +206,8 @@ class UnifiedPolicyEngine:
                 text=output.text,
                 token_ids=token_ids,
                 log_probs=[step[token].logprob for step, token in zip(output.logprobs, token_ids)],
+                finished=token_ids[-1:] == [self.tokenizer.eos_token_id],
+                cut_off=output.finish_reason == "length",
             ))
 
 
@@ -219,12 +223,18 @@ class UnifiedPolicyEngine:
         torch.cuda.empty_cache()
         return completions
 
-    def generate_log_probs(self,prompts: list[str], responses: list[str], micro_batch_size:int=8) -> tuple[torch.Tensor, torch.Tensor]:
+    def generate_log_probs(
+        self, prompts: list[str], responses: list[str], micro_batch_size: int = 8,
+        finished: list[bool] | None = None
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """
         Computes log probabilities for the 'responses' given the 'prompts'.
         Used for both:
         1. Calculating 'old_log_probs' (no_grad) during Rollout.
         2. Calculating 'new_log_probs' (grad) during Update.
+
+        Only finished responses get an end token. The model never wrote one in a response that
+        was cut off, so it must not be trained on it. Without `finished`, all count as finished.
 
         Returns:
             log_probs: (B, T) - Log probs of the response tokens
@@ -232,7 +242,12 @@ class UnifiedPolicyEngine:
         """
         # Setup
         self.tokenizer.padding_side = "right" # training/forward pass requires RIGHT padding
-        responses = [r + self.tokenizer.eos_token for r in responses] # append EOS
+        if finished is None:
+            finished = [True] * len(responses)
+        responses = [
+            r + self.tokenizer.eos_token if done else r
+            for r, done in zip(responses, finished, strict=True)
+        ]
         full_texts = [p + r for p, r in zip(prompts, responses)] # construct full texts
 
         # Tokenize everything
@@ -334,7 +349,7 @@ class UnifiedPolicyEngine:
             response = t["sampled"]
             sampled += len(response.token_ids)
             prompt_ids = self.tokenizer(t["prompt"], add_special_tokens=False).input_ids
-            full_text = t["prompt"] + response.text + self.tokenizer.eos_token
+            full_text = t["prompt"] + response.text + (self.tokenizer.eos_token if response.finished else "")
             trainer_ids = self.tokenizer(full_text, add_special_tokens=False).input_ids[len(prompt_ids):]
             trainer_log_probs = t["token_log_probs_old"][t["response_mask"].bool()].tolist()
             for ours, theirs, ours_id, theirs_id in zip(

@@ -15,6 +15,7 @@ import torch
 class FakeVLLM:
     def __init__(self):
         self.loaded = {}
+        self.token_ids, self.finish_reason = [7], "length"
         self.llm_engine = self
 
     def list_loras(self):
@@ -30,7 +31,8 @@ class FakeVLLM:
             if number not in self.loaded:
                 self.loaded[number] = lora_request.lora_tensors["lora_A"].clone()
             weight = self.loaded[number].item()
-        output = SimpleNamespace(text=str(weight), token_ids=[7], logprobs=[{7: SimpleNamespace(logprob=-0.5)}])
+        output = SimpleNamespace(text=str(weight), token_ids=self.token_ids, finish_reason=self.finish_reason,
+                                 logprobs=[{t: SimpleNamespace(logprob=-0.5)} for t in self.token_ids])
         return [SimpleNamespace(outputs=[output]) for _ in prompts]
 
 
@@ -48,11 +50,22 @@ class FakeModel(torch.nn.Module):
         return SimpleNamespace(lora_int_id=self.requests, lora_tensors=dict(self.state_dict()))
 
 
+class Batch(SimpleNamespace):
+    def to(self, device):
+        return self
+
+
 class CharTokenizer:
     """One token per character. "ab" is one token, like a merge in a real tokenizer."""
     pad_token = eos_token = "$"
+    eos_token_id = ord("$")
 
-    def __call__(self, text, add_special_tokens):
+    def __call__(self, text, add_special_tokens, return_tensors=None, **_):
+        if return_tensors:
+            rows = [torch.tensor([ord(c) for c in t]) for t in text]
+            pad = torch.nn.utils.rnn.pad_sequence
+            return Batch(input_ids=pad(rows, batch_first=True),
+                         attention_mask=pad([torch.ones_like(r) for r in rows], batch_first=True))
         return SimpleNamespace(input_ids=[ord(c) for c in text.replace("ab", "\x01")])
 
 
@@ -128,13 +141,13 @@ def trajectory(text, token_ids, vllm_log_probs, trainer_log_probs):
     """The trainer's row has the prompt in front, the end token behind and then padding."""
     from src.engine import SampledResponse
     row = [0.0] + trainer_log_probs + [0.0]
-    return {"prompt": "xy", "sampled": SampledResponse(text, token_ids, vllm_log_probs),
+    return {"prompt": "xy", "sampled": SampledResponse(text, token_ids, vllm_log_probs, True, False),
             "token_log_probs_old": torch.tensor(row),
             "response_mask": torch.tensor([0.0] + [1.0] * len(trainer_log_probs) + [0.0])}
 
 
 def test_gap_between_trainer_and_vllm(engine):
-    # cut off before the end token, which the trainer adds (-9.0) and vLLM never sampled
+    # the trainer also scores the end token (-9.0), for which there is no vLLM value here
     gap = engine.compare_log_probs([trajectory("cd", [ord("c"), ord("d")], [-1.0, -2.0], [-1.0, -2.5, -9.0])])
     assert gap == {"mean": 0.25, "max": 0.5, "compared": 100}
 
@@ -144,6 +157,31 @@ def test_gap_stops_where_the_text_is_tokenized_differently(engine):
     gap = engine.compare_log_probs([
         trajectory("cab", [ord(c) for c in "cab"], [-1.0, -7.0, -7.0], [-1.5, -0.1, -9.0])])
     assert gap["mean"] == 0.5 and gap["compared"] == pytest.approx(100 / 3)
+
+
+@pytest.mark.parametrize("token_ids, reason, finished, cut_off", [
+    ([7, ord("$")], "stop", True, False),
+    ([7, 8], "length", False, True),
+    ([7, 9], "stop", False, False),  # another stop token: the trainer must not swap in its own
+])
+def test_responses_know_how_they_ended(engine, token_ids, reason, finished, cut_off):
+    vllm = engine.model.vllm_engine
+    vllm.token_ids, vllm.finish_reason = token_ids, reason
+    response = engine.generate_responses(["p"])[0]
+    assert (response.finished, response.cut_off) == (finished, cut_off)
+
+
+def test_only_finished_responses_are_trained_on_an_end_token(engine):
+    seen = []
+
+    def forward(input_ids, **_):
+        seen.append(input_ids)
+        return SimpleNamespace(logits=torch.zeros(*input_ids.shape, 128))
+
+    engine.device, engine.model.forward = "cpu", forward
+    _, mask = engine.generate_log_probs(["xy", "xy"], ["cd", "cd"], finished=[True, False])
+    trained = [seen[0][i, 1:][mask[i].bool()].tolist() for i in range(2)]
+    assert trained == [[ord("c"), ord("d"), ord("$")], [ord("c"), ord("d")]]
 
 
 def test_metrics_row_matches_the_header(tmp_path):

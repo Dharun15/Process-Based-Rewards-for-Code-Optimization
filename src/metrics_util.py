@@ -46,7 +46,7 @@ def compute_performance_metrics(trajectories, save_path:str="") -> dict:
 
     metrics = {
         key: sum(t[key] for t in trajectories) / total * 100
-        for key in ('correct_format', 'correct', 'passed')
+        for key in ('correct_format', 'correct', 'passed', 'cut_off')
     }
     shares = [t['vector_share'] for t in trajectories if t['passed']]
     metrics['avg_vector_share'] = sum(shares) / len(shares) if shares else 0.0
@@ -78,9 +78,9 @@ def write_metrics_csv(
     per_format: float, per_correct: float, per_passed: float,
     avg_vector_share: float, per_low_vector_share: float,
     loss: float, kl: float, clip: float,
-    adapter_id: int, gap: dict,
+    adapter_id: int, gap: dict, per_cut_off: float,
     csv_path:str
 ) -> None:
     with open(csv_path, 'a') as f:
-        row = f"{epoch}, {step}, {avg_reward}, {std_reward}, {per_format}, {per_correct}, {per_passed}, {avg_vector_share}, {per_low_vector_share}, {loss}, {kl}, {clip}, {adapter_id}, {gap['mean']}, {gap['max']}, {gap['compared']}\n"
+        row = f"{epoch}, {step}, {avg_reward}, {std_reward}, {per_format}, {per_correct}, {per_passed}, {avg_vector_share}, {per_low_vector_share}, {loss}, {kl}, {clip}, {adapter_id}, {gap['mean']}, {gap['max']}, {gap['compared']}, {per_cut_off}\n"
         f.write(row)
