@@ -1,0 +1,26 @@
+Repaired engine
+PASS phrase 1: generate_responses() uses the trained weights {"said": "8/8", "updates": 77}
+PASS phrase 1: only the current adapter is in vLLM {"current": 78, "loaded": [78]}
+PASS phrase 1: trainer and vLLM agree on the log probs {"mean": 0.0, "max": 0.0, "compared": 100.0}
+PASS phrase 2: generate_responses() uses the trained weights {"said": "8/8", "updates": 57}
+PASS phrase 2: only the current adapter is in vLLM {"current": 135, "loaded": [135]}
+PASS phrase 2: trainer and vLLM agree on the log probs {"mean": 0.0, "max": 0.0, "compared": 100.0}
+PASS phrase 3: generate_responses() uses the trained weights {"said": "8/8", "updates": 41}
+PASS phrase 3: only the current adapter is in vLLM {"current": 176, "loaded": [176]}
+PASS phrase 3: trainer and vLLM agree on the log probs {"mean": 0.0, "max": 0.0, "compared": 100.0}
+PASS every phrase was generated under its own adapter id {"ids": [78, 135, 176]}
+PASS log probs also agree on sampled text {"mean": 0.0, "max": 0.0, "compared": 100.0}
+PASS use_base_model=True gives the original model {"said": "0/8"}
+PASS the gap shows when vLLM used other weights than the trainer {"mean": 5.3886, "max": 10.9869, "compared": 2.3438}
+PASS a rollout with outdated weights is refused 
+PASS it works again after publish_adapter() {"id": 177}
+all engine checks passed
+
+Engine before the fix (9c2cc50), same test
+FAIL phrase 1: generate_responses() uses the trained weights {"said": "0/8", "updates": 77}
+
+Fix without new ids (every adapter gets id 1, nothing removed), same test
+PASS phrase 1: generate_responses() uses the trained weights {"said": "8/8", "updates": 77}
+PASS phrase 1: only the current adapter is in vLLM {"current": 1, "loaded": [1]}
+PASS phrase 1: trainer and vLLM agree on the log probs {"mean": 0.0, "max": 0.0, "compared": 100.0}
+FAIL phrase 2: generate_responses() uses the trained weights {"said": "0/8", "updates": 58}

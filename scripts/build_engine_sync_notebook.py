@@ -1,15 +1,15 @@
-"""Write notebooks/lora_sync_test.ipynb: the LoRA sync test for a free Google Colab GPU.
+"""Write notebooks/engine_sync_test.ipynb: scripts/engine_sync_test.py for a free Google Colab GPU.
 
-The repository is private, so the notebook carries the three files it needs instead of
-cloning. Run this again after changing one of them:
+The repository is private, so the notebook carries the files it needs instead of cloning.
+(notebooks/lora_sync_test.ipynb is the earlier test, kept as it was run on the old engine.) Run this again after changing one of them:
 
-    python -m scripts.build_lora_sync_notebook
+    python -m scripts.build_engine_sync_notebook
 """
 import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-FILES = ["src/config.py", "src/engine.py", "scripts/lora_sync_test.py"]
+FILES = ["src/config.py", "src/engine.py", "scripts/engine_sync_test.py"]
 # Same versions as the December training logs, so the test covers the setup that collapsed.
 # unsloth_zoo and torchao are pinned too: their newest releases need a newer torch than 2.8.0.
 INSTALL = """%%capture
@@ -22,16 +22,16 @@ INSTALL = """%%capture
 # not which weights are used. Only the notebook's copy of engine.py gets this.
 T4_FIX = ("fast_inference=True", "fast_inference=True, enforce_eager=True, compilation_config=0")
 
-RUN = """!rm -f lora_sync.json
-!python -m scripts.lora_sync_test --backend project --out lora_sync.json > lora_sync.log 2>&1
-!grep phrase lora_sync.log
-if "all phrase tests finished" not in open("lora_sync.log").read():
+RUN = """!rm -f engine_sync.json
+!python -m scripts.engine_sync_test --out engine_sync.json > engine_sync.log 2>&1
+!grep -E "^(PASS|FAIL|all engine)" engine_sync.log
+if "all engine checks passed" not in open("engine_sync.log").read():
     print("\\nThe test did not finish. End of the log:\\n")
-    !tail -n 60 lora_sync.log"""
+    !tail -n 60 engine_sync.log"""
 
 DOWNLOAD = """import os
 from google.colab import files
-for name in ("lora_sync.json", "lora_sync.log"):
+for name in ("engine_sync.json", "engine_sync.log"):
     if os.path.exists(name):
         files.download(name)"""
 
@@ -51,9 +51,9 @@ def cell(kind, text):
 
 def main():
     cells = [
-        cell("markdown", "# LoRA sync test\n\nChecks whether the text generator uses the weights being trained.\n\n"
+        cell("markdown", "# Engine sync test\n\nChecks that rollouts from the repaired engine use the weights being trained.\n\n"
                          "1. Runtime > Change runtime type > T4 GPU\n2. Run the install cell, then Runtime > Restart session\n"
-                         "3. Run the remaining cells. The test takes a few minutes and prints six result lines."),
+                         "3. Run the remaining cells. The test takes a few minutes and prints 15 lines that start with PASS."),
         cell("code", INSTALL),
         cell("code", "!mkdir -p src scripts\n!nvidia-smi --query-gpu=name,memory.total --format=csv"),
         *(cell("code", notebook_copy(name)) for name in FILES),
@@ -63,7 +63,7 @@ def main():
     notebook = {"nbformat": 4, "nbformat_minor": 0, "cells": cells,
                 "metadata": {"accelerator": "GPU", "colab": {"gpuType": "T4"},
                              "kernelspec": {"name": "python3", "display_name": "Python 3"}}}
-    (ROOT / "notebooks/lora_sync_test.ipynb").write_text(json.dumps(notebook, indent=1))
+    (ROOT / "notebooks/engine_sync_test.ipynb").write_text(json.dumps(notebook, indent=1))
 
 
 if __name__ == "__main__":

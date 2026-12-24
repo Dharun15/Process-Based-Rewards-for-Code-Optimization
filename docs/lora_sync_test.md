@@ -4,7 +4,8 @@
 
 **Answer:** no. This project's engine keeps generating with the original weights after training,
 because `src/engine.py` does not pass the adapter to vLLM. Passing it under a new number after each
-update fixes this in the test. `src/engine.py` is not changed yet.
+update fixes this in the test. This page describes the engine before the fix (commit 9c2cc50).
+The fix is in `docs/engine_sync.md`.
 
 ## How it works
 

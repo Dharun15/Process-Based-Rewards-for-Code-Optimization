@@ -3,10 +3,23 @@
 # TODO: install unsloth vllm
 # os.environ["UNSLOTH_VLLM_STANDBY"] = "1" # unsloth optimization
 import unsloth
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
 import torch
 from vllm import SamplingParams
 from unsloth import FastLanguageModel
 from src.config import EngineConfig, PrintConfig
+
+
+@dataclass
+class SampledResponse:
+    """One response as vLLM sampled it."""
+    text: str
+    token_ids: list[int]
+    log_probs: list[float]  # what vLLM gave each sampled token, before temperature
+
 
 class UnifiedPolicyEngine:
     def __init__(
@@ -29,6 +42,7 @@ class UnifiedPolicyEngine:
             dtype=config.model.dtype, # load and use in fp16
             gpu_memory_utilization = config.gpu_memory_utilization, # 0.95, 0.6
             # enable_sleep_mode=config.vllm_sleep,
+            max_lora_rank=config.lora.lora_rank, # vLLM refuses adapters above this
             fast_inference=True
         )
 
@@ -70,11 +84,65 @@ class UnifiedPolicyEngine:
         if self.tokenizer.pad_token is None:
             self.tokenizer.pad_token = self.tokenizer.eos_token
 
+        # 4. adapter for vLLM
+        # vLLM has its own copy of the base weights and never sees the adapter we train,
+        # so every update has to be handed over. The hook counts updates in the optimizer
+        # itself, so an update that was not handed over is noticed wherever it came from.
+        self.updates = 0
+        self.optimizer.register_step_post_hook(self._count_update)
+        self.adapter = None          # the LoRARequest rollouts use
+        self.adapter_updates = None  # number of updates it contains
+        self._adapter_folder = tempfile.TemporaryDirectory()  # holds one small config file
+        self.publish_adapter()
 
-    def generate_responses(self, prompts: list[str], **kwargs) -> list[str]:
+    def _count_update(self, *_):
+        self.updates += 1
+
+    def publish_adapter(self):
+        """
+        Hands the current LoRA weights to vLLM under a new id and drops the previous ones.
+
+        vLLM caches adapters by id, so new weights under an old id would be ignored.
+        """
+        previous, self.adapter = self.adapter, None
+        if previous is not None:
+            vllm = self.model.vllm_engine.llm_engine
+            if previous.lora_int_id in vllm.list_loras():
+                vllm.remove_lora(previous.lora_int_id)
+
+        # Unsloth counts the id up on every call. load_tensors=True takes the weights from
+        # memory; loading them from a folder crashes with Unsloth 2025.11.6 and vLLM 0.10.2.
+        adapter = self.model.load_lora(
+            str(Path(self._adapter_folder.name) / "adapter"), load_tensors=True
+        )
+        # These tensors are the ones being trained and vLLM reads them only at the next
+        # generation. Copy them, so that this id always means the weights as they are now.
+        adapter.lora_tensors = {
+            name: tensor.detach().to("cpu", copy=True)
+            for name, tensor in adapter.lora_tensors.items()
+        }
+        self.adapter = adapter
+        self.adapter_updates = self.updates
+
+    def _current_adapter(self):
+        if self.adapter is None or self.adapter_updates != self.updates:
+            raise RuntimeError(
+                f"vLLM has the adapter from update {self.adapter_updates}, the model is at update "
+                f"{self.updates}. Update through step_training_engine() or call publish_adapter()."
+            )
+        return self.adapter
+
+    def generate_responses(
+        self, prompts: list[str], use_base_model: bool = False, **kwargs
+    ) -> list[SampledResponse]:
         """
         Switches to Inference Mode and generates responses for a batch of prompts.
+
+        Uses the current adapter and raises if vLLM does not have it. Only
+        use_base_model=True generates without it, to evaluate the original model.
         """
+        adapter = None if use_base_model else self._current_adapter()
+
         # 1. Switch to optimized inference kernels (FlashAttn 2, no gradient tracking)
         FastLanguageModel.for_inference(self.model)
         self.model.eval()
@@ -85,6 +153,7 @@ class UnifiedPolicyEngine:
         sampling_params = SamplingParams(
             temperature=kwargs.get("temperature", 0.7),
             max_tokens=kwargs.get("max_new_tokens", 512),
+            logprobs=0, # only the sampled token's
         )
 
         # prepare batch
@@ -110,8 +179,11 @@ class UnifiedPolicyEngine:
             # )
             outputs = self.model.fast_generate(
                 prompts,
-                sampling_params=sampling_params
+                sampling_params=sampling_params,
+                lora_request=adapter
             )
+        if adapter is not None and adapter.lora_int_id not in self.model.vllm_engine.llm_engine.list_loras():
+            raise RuntimeError(f"vLLM did not load adapter {adapter.lora_int_id}")
 
         # old
         # input_tensor_width = inputs.input_ids.shape[1]
@@ -126,8 +198,13 @@ class UnifiedPolicyEngine:
         # new
         completions = []
         for request_output in outputs:
-            generated_text = request_output.outputs[0].text
-            completions.append(generated_text)
+            output = request_output.outputs[0]
+            token_ids = list(output.token_ids)
+            completions.append(SampledResponse(
+                text=output.text,
+                token_ids=token_ids,
+                log_probs=[step[token].logprob for step, token in zip(output.logprobs, token_ids)],
+            ))
 
 
         # 🔍 DEBUG LOGGING HERE
@@ -137,7 +214,7 @@ class UnifiedPolicyEngine:
                 print(f"\n--- Sample {i} ---")
                 print("PROMPT:\n", p)
                 print("\nFULL MODEL OUTPUT:\n", full)
-                print("\nCOMPLETION (after stripping prompt):\n", c, "...")
+                print("\nCOMPLETION (after stripping prompt):\n", c.text, "...")
 
         torch.cuda.empty_cache()
         return completions
@@ -244,9 +321,37 @@ class UnifiedPolicyEngine:
 
         return token_log_probs, final_mask
 
+    def compare_log_probs(self, trajectories: list[dict]) -> dict:
+        """
+        How far the trainer's log probs are from the ones vLLM sampled with.
+
+        Both should be the same model, so a large gap means they are not. The trainer tokenizes
+        the text again, which can split it differently. Only the tokens before the first
+        difference are compared, because after it the two are scoring different sequences.
+        """
+        gaps, sampled = [], 0
+        for t in trajectories:
+            response = t["sampled"]
+            sampled += len(response.token_ids)
+            prompt_ids = self.tokenizer(t["prompt"], add_special_tokens=False).input_ids
+            full_text = t["prompt"] + response.text + self.tokenizer.eos_token
+            trainer_ids = self.tokenizer(full_text, add_special_tokens=False).input_ids[len(prompt_ids):]
+            trainer_log_probs = t["token_log_probs_old"][t["response_mask"].bool()].tolist()
+            for ours, theirs, ours_id, theirs_id in zip(
+                trainer_log_probs, response.log_probs, trainer_ids, response.token_ids
+            ):
+                if ours_id != theirs_id:
+                    break
+                gaps.append(abs(ours - theirs))
+        return {
+            "mean": sum(gaps) / len(gaps) if gaps else float("nan"),
+            "max": max(gaps, default=float("nan")),
+            "compared": len(gaps) / max(sampled, 1) * 100,
+        }
+
     def step_training_engine(self):
         """
-        Performs a single gradient update step.
+        Performs a single gradient update step and hands the new weights to vLLM.
         Args:
             loss
         Returns:
@@ -255,6 +360,7 @@ class UnifiedPolicyEngine:
         # gradient clipping
         torch.nn.utils.clip_grad_norm_(self.model.parameters(), max_norm=1.0)
         self.optimizer.step()
+        self.publish_adapter()
         # return loss.item()
 
     def set_train_mode(self):

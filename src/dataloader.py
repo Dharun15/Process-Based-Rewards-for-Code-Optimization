@@ -85,9 +85,6 @@ class SimdBenchDataset(Dataset):
         return matching_indices
 
 
-
-
-
 class SimdBenchDataLoader:
     """Memory-efficient stratified sampler for SIMD RL training.
 

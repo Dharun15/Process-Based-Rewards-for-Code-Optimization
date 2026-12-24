@@ -1,0 +1,102 @@
+[
+ {
+  "check": "phrase 1: generate_responses() uses the trained weights",
+  "ok": true,
+  "said": "8/8",
+  "updates": 7
+ },
+ {
+  "check": "phrase 1: only the current adapter is in vLLM",
+  "ok": true,
+  "current": 8,
+  "loaded": [
+   8
+  ]
+ },
+ {
+  "check": "phrase 1: trainer and vLLM agree on the log probs",
+  "ok": true,
+  "mean": 0.0,
+  "max": 0.0002,
+  "compared": 100.0
+ },
+ {
+  "check": "phrase 2: generate_responses() uses the trained weights",
+  "ok": true,
+  "said": "8/8",
+  "updates": 6
+ },
+ {
+  "check": "phrase 2: only the current adapter is in vLLM",
+  "ok": true,
+  "current": 14,
+  "loaded": [
+   14
+  ]
+ },
+ {
+  "check": "phrase 2: trainer and vLLM agree on the log probs",
+  "ok": true,
+  "mean": 0.0,
+  "max": 0.0001,
+  "compared": 100.0
+ },
+ {
+  "check": "phrase 3: generate_responses() uses the trained weights",
+  "ok": true,
+  "said": "8/8",
+  "updates": 6
+ },
+ {
+  "check": "phrase 3: only the current adapter is in vLLM",
+  "ok": true,
+  "current": 20,
+  "loaded": [
+   20
+  ]
+ },
+ {
+  "check": "phrase 3: trainer and vLLM agree on the log probs",
+  "ok": true,
+  "mean": 0.0001,
+  "max": 0.0005,
+  "compared": 100.0
+ },
+ {
+  "check": "every phrase was generated under its own adapter id",
+  "ok": true,
+  "ids": [
+   8,
+   14,
+   20
+  ]
+ },
+ {
+  "check": "log probs also agree on sampled text",
+  "ok": true,
+  "mean": 0.0001,
+  "max": 0.001,
+  "compared": 100.0
+ },
+ {
+  "check": "use_base_model=True gives the original model",
+  "ok": true,
+  "said": "0/8"
+ },
+ {
+  "check": "the gap shows when vLLM used other weights than the trainer",
+  "ok": true,
+  "mean": 1.054,
+  "max": 21.2361,
+  "compared": 100.0
+ },
+ {
+  "check": "a rollout with outdated weights is refused",
+  "ok": true
+ },
+ {
+  "check": "it works again after publish_adapter()",
+  "ok": true,
+  "id": 21
+ }
+]

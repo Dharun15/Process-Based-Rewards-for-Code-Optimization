@@ -78,8 +78,9 @@ def write_metrics_csv(
     per_format: float, per_correct: float, per_passed: float,
     avg_vector_share: float, per_low_vector_share: float,
     loss: float, kl: float, clip: float,
+    adapter_id: int, gap: dict,
     csv_path:str
 ) -> None:
     with open(csv_path, 'a') as f:
-        row = f"{epoch}, {step}, {avg_reward}, {std_reward}, {per_format}, {per_correct}, {per_passed}, {avg_vector_share}, {per_low_vector_share}, {loss}, {kl}, {clip}\n"
+        row = f"{epoch}, {step}, {avg_reward}, {std_reward}, {per_format}, {per_correct}, {per_passed}, {avg_vector_share}, {per_low_vector_share}, {loss}, {kl}, {clip}, {adapter_id}, {gap['mean']}, {gap['max']}, {gap['compared']}\n"
         f.write(row)

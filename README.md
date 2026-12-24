@@ -41,6 +41,8 @@ The metrics file also holds the average share and how many passed solutions are 
 
 **LoRA sync test.** See `docs/lora_sync_test.md`.
 
+**Adapter handling in the engine.** See `docs/engine_sync.md`.
+
 If Google Benchmark is not installed system-wide, set `BENCHMARK_INCLUDE` and `BENCHMARK_LIB`.
 
 ## Related links

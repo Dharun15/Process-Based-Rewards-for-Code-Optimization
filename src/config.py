@@ -13,6 +13,9 @@ TrainerConfig
 
 """
 
+# Average log prob gap between trainer and vLLM above which training prints a warning.
+LOG_PROB_GAP_LIMIT = 0.1
+
 @dataclass
 class PrintConfig:
     """
